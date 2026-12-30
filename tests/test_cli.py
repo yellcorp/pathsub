@@ -1,6 +1,8 @@
 import os.path
 import re
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pathsub.cli import (
     generate_temp_name,
@@ -143,6 +145,58 @@ class TestResubPath(unittest.TestCase):
 
 
 class TestMakePlan(unittest.TestCase):
+    def test_existing_target(self):
+        with TemporaryDirectory() as directory:
+            src = os.path.join(directory, "before")
+            dest = os.path.join(directory, "after")
+            Path(src).touch()
+            Path(dest).touch()
+            for paths in ([src], [src, dest]):
+                with self.subTest(paths=paths):
+                    plan = make_plan(lambda path: dest, paths)
+                    self.assertEqual(plan.conflicts, [([src], dest)])
+                    self.assertEqual(plan.valid_moves, [])
+
+    def test_case_change(self):
+        with TemporaryDirectory() as directory:
+            src = os.path.join(directory, "old")
+            dest = os.path.join(directory, "OLD")
+            Path(src).touch()
+            plan = make_plan(lambda path: dest, [src])
+            self.assertEqual(plan.valid_moves, [(src, dest)])
+
+    def test_swap(self):
+        with TemporaryDirectory() as directory:
+            a = os.path.join(directory, "a")
+            b = os.path.join(directory, "b")
+            Path(a).touch()
+            Path(b).touch()
+            moves = {a: os.path.join(directory, ".", "b"), b: a}
+            plan = make_plan(moves.__getitem__, [a, b])
+            self.assertFalse(plan.has_conflicts)
+            self.assertCountEqual(plan.valid_moves, moves.items())
+
+    def test_same_name_in_different_directories(self):
+        with TemporaryDirectory() as directory:
+            paths = []
+            for folder in ("one", "two"):
+                parent = Path(directory, folder)
+                parent.mkdir()
+                (parent / "old").touch()
+                paths.append(str(parent / "old"))
+            plan = make_plan(
+                lambda path: os.path.join(os.path.dirname(path), "new"), paths
+            )
+            self.assertFalse(plan.has_conflicts)
+            self.assertEqual(len(plan.valid_moves), 2)
+
+    def test_same_target_with_different_spellings(self):
+        with TemporaryDirectory() as directory:
+            dest = os.path.join(directory, "new")
+            moves = {"a": dest, "b": os.path.join(directory, ".", "new")}
+            plan = make_plan(moves.__getitem__, ["a", "b"])
+            self.assertEqual(plan.conflicts, [(["a", "b"], dest)])
+
     def test_without_conflicts(self):
         paths = ["a", "b1", "c1"]
 
