@@ -108,13 +108,10 @@ def make_arg_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="""
-            Show the intended changes without making them. Different
-            files that would end up with identical paths are reported
-            as conflicts. This does not query the file system, so only
-            exactly identical paths count as conflicts - your OS and
-            file system may apply further restrictions such as case
-            insensitivity or Unicode normalization. Such conflicts are
-            only detected when trying to actually rename the files.
+            Show the intended changes without making them. Report
+            conflicts for duplicate destinations and existing paths
+            that will not be moved away. File system restrictions and
+            changes after this check may still prevent a move.
         """,
     )
 
@@ -160,8 +157,23 @@ class Plan:
         return len(self.conflicts) > 0
 
 
+def is_case_change(src: str, dest: str) -> bool:
+    if os.path.abspath(src).casefold() != dest.casefold():
+        return False
+
+    # A case-insensitive lookup may have found the source itself. Two
+    # distinct directory entries still conflict, even if they are hard links.
+    parent, leaf = os.path.split(dest)
+    try:
+        same_entry = os.path.samestat(os.lstat(src), os.lstat(dest))
+        return same_entry and leaf not in os.listdir(parent)
+    except OSError:
+        return False
+
+
 def make_plan(map_path: Callable[[str], str], paths: Sequence[str]) -> Plan:
     namespaces: dict[str, dict[str, TargetNameRecord]] = {}
+    moving = set()
     plan = Plan([], [])
 
     for src_path in paths:
@@ -169,7 +181,8 @@ def make_plan(map_path: Callable[[str], str], paths: Sequence[str]) -> Plan:
         if target_path == src_path:
             continue
 
-        target_parent, target_leaf = os.path.split(target_path)
+        moving.add(os.path.abspath(src_path))
+        target_parent, target_leaf = os.path.split(os.path.abspath(target_path))
         namespace = namespaces.setdefault(target_parent, {})
 
         tnr = namespace.get(target_leaf)
@@ -180,7 +193,13 @@ def make_plan(map_path: Callable[[str], str], paths: Sequence[str]) -> Plan:
 
     for namespace in namespaces.values():
         for tnr in namespace.values():
-            if len(tnr.src_paths) == 1:
+            dest = os.path.abspath(tnr.target_path)
+            occupied = (
+                dest not in moving
+                and os.path.lexists(tnr.target_path)
+                and not is_case_change(tnr.src_paths[0], dest)
+            )
+            if len(tnr.src_paths) == 1 and not occupied:
                 plan.valid_moves.append((tnr.src_paths[0], tnr.target_path))
             else:
                 plan.conflicts.append((tnr.src_paths, tnr.target_path))
@@ -193,9 +212,7 @@ def print_plan(plan: Plan):
         print(f"  {quote(src)} → {quote(dest)}")
 
     if plan.has_conflicts:
-        print(
-            "\nThe following operations conflict because they share the same target name:"
-        )
+        print("\nThe following operations have duplicate or occupied destinations:")
         for srcs, dest in plan.conflicts:
             print(f" {quote(dest)}")
             for src in srcs:

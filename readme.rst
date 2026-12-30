@@ -64,13 +64,10 @@ Rename or move files by performing find-replace operations on their paths.
      - Case-insensitive matching of strings or regular expressions.
 
    * - ``-n, --dry-run``     
-     - Show the intended changes without making them. Different files that
-       would end up with identical paths are reported as conflicts. This
-       does not query the file system, so only exactly identical paths
-       count as conflicts - your OS and file system may apply further
-       restrictions such as case insensitivity or Unicode normalization.
-       Such conflicts are only detected when trying to actually rename the
-       files.
+     - Show the intended changes without making them. Report conflicts
+       for duplicate destinations and existing paths that will not be
+       moved away. File system restrictions and changes after this check
+       may still prevent a move.
 
    * - ``--version``     
      - Show program's version number and exit.
